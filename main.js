@@ -545,11 +545,23 @@
             v.lastAlert = "CRUSHING PRESSURE — DESCEND NOW";
           }
           if (v.stability <= 0) {
+            v.stability = 0;
+            v.speed = 0;
+            v.vy = 0;
+            v.dashActive = false;
             v.lastAlert = "LOAD TIPPED — PRESS R TO RETRY";
-            v.speed *= 0.94;
+            state.mode = "failed";
           }
         } else {
           state.crushingDepthY = 0;
+          if (v.stability <= 0) {
+            v.stability = 0;
+            v.speed = 0;
+            v.vy = 0;
+            v.dashActive = false;
+            v.lastAlert = "HULL DESTABILIZED — PRESS R TO RETRY";
+            state.mode = "failed";
+          }
         }
 
         state.depth = 3700 + (v.y / state.viewport.height) * 420;
@@ -1263,6 +1275,8 @@
       this.startButton.addEventListener("click", () => {
         if (this.state.mode === "level1_complete") {
           this.startLevel(2);
+        } else if (this.state.mode === "failed") {
+          this.startLevel(this.state.level);
         } else if (this.state.mode === "complete") {
           this.reset();
         } else {
@@ -1408,6 +1422,14 @@
           "Start Level 2"
         );
         this.statusText.textContent = "LEVEL 1 COMPLETE — READY FOR LEVEL 2";
+      } else if (this.state.mode === "failed" && this.overlay.classList.contains("hidden")) {
+        this._showOverlay(
+          "DIVE FAILED",
+          `Level ${this.state.level} <span>Destabilized</span>`,
+          this.state.vessel.lastAlert || "Vehicle stability reached 0%. Rebalance your ballast chambers and retry.",
+          `Retry Level ${this.state.level}`
+        );
+        this.statusText.textContent = `LEVEL ${this.state.level} FAILED — PRESS R TO RETRY`;
       } else if (this.state.mode === "complete" && this.overlay.classList.contains("hidden")) {
         this._showOverlay(
           "MISSION COMPLETE",
