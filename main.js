@@ -228,6 +228,7 @@
         },
         airborne: false,
         vy: 0,
+        batteries: { port: 100, stbd: 100 }, // Independent dual battery cells (0..100)
         collisionCooldown: 0,
         impactFlash: 0,
         lastAlert: "",
@@ -272,6 +273,8 @@
       this.vessel.nodes.fore.vel = 0;
       this.vessel.nodes.fore.state = "balanced";
       this.vessel.airborne = false;
+      this.vessel.batteries.port = 100;
+      this.vessel.batteries.stbd = 100;
       this.vessel.collisionCooldown = 0;
       this.vessel.impactFlash = 0;
       this.vessel.lastAlert = "";
@@ -378,8 +381,19 @@
           : (input.mouseTrim !== null ? input.mouseTrim : 0);
         v.ballastTrim += (targetTrim - v.ballastTrim) * Math.min(1, dt * 6);
 
+        // Dual battery dash logic (independent cells, clamped to >= 0)
+        const hasEnergy = v.batteries.port > 0 || v.batteries.stbd > 0;
+        const boostActive = input.boost && hasEnergy;
+        if (boostActive) {
+          v.batteries.port = Math.max(0, v.batteries.port - 26 * dt);
+          v.batteries.stbd = Math.max(0, v.batteries.stbd - 21 * dt);
+        } else {
+          v.batteries.port = Math.min(100, v.batteries.port + 8 * dt);
+          v.batteries.stbd = Math.min(100, v.batteries.stbd + 9 * dt);
+        }
+
         // Drive speed along the switchback direction with accel, brake & boost
-        const targetBase = CONFIG.baseCruiseSpeed + (input.boost ? CONFIG.boostSpeedBonus : 0);
+        const targetBase = CONFIG.baseCruiseSpeed + (boostActive ? CONFIG.boostSpeedBonus : 0);
         const accel = input.thrust ? CONFIG.thrustAccel : 0;
         const brake = input.brake ? -280 : 0;
         const slopeAssist = Math.sin(v.pitch) * tierDir * 120;
@@ -1111,6 +1125,7 @@
       this.plumbValue = document.getElementById("plumbValue");
       this.depthValue = document.getElementById("depthValue");
       this.pitchValue = document.getElementById("pitchValue");
+      this.batteryValue = document.getElementById("batteryValue");
       this.speedValue = document.getElementById("speedValue");
       this.statusText = document.getElementById("statusText");
 
@@ -1192,6 +1207,14 @@
       }
       if (this.plumbValue) {
         this.plumbValue.textContent = `${plumbDeg >= 0 ? "+" : ""}${plumbDeg.toFixed(1)}°`;
+      }
+      if (this.batteryValue) {
+        const batA = Math.round(v.batteries.port);
+        const batB = Math.round(v.batteries.stbd);
+        this.batteryValue.textContent = `${batA}% | ${batB}%`;
+        const minBat = Math.min(batA, batB);
+        this.batteryValue.style.color =
+          minBat <= 20 ? "#ff5d5d" : minBat <= 45 ? "#ffbe4d" : "#4ad6ff";
       }
       this.depthValue.textContent = `${Math.round(this.state.depth)} m`;
       this.pitchValue.textContent = `${pitchDeg >= 0 ? "+" : ""}${pitchDeg.toFixed(1)}°`;
