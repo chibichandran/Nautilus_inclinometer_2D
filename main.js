@@ -204,6 +204,7 @@
       this.mode = "ready"; // "ready" | "running"
       this.level = 1;
       this.crushingDepthActive = false; // Inactive throughout Level 1 intro
+      this.crushingDepthY = 0;          // Normalized 0..1 depth hazard line (Level 2+)
       this.elapsed = 0;
       this.depth = 3820;
       this.viewport = {
@@ -256,6 +257,7 @@
       this.mode = "ready";
       this.level = 1;
       this.crushingDepthActive = false;
+      this.crushingDepthY = 0;
       this.elapsed = 0;
       this.depth = 3820;
       this.vessel.tierIndex = 0;
@@ -296,6 +298,7 @@
     toggleLevel() {
       this.state.level = this.state.level === 1 ? 2 : 1;
       this.state.crushingDepthActive = this.state.level >= 2;
+      this.state.crushingDepthY = this.state.level >= 2 ? 0.08 : 0;
       this.updateHud();
     }
 
@@ -525,6 +528,20 @@
               break;
             }
           }
+        }
+
+        // Active crushing depth gradient hazard (Level 2+ ONLY)
+        if (state.level >= 2 && state.crushingDepthActive) {
+          state.crushingDepthY = Math.min(0.76, state.crushingDepthY + 0.018 * dt);
+          const hazardLinePx = state.py(state.crushingDepthY);
+          if (v.y < hazardLinePx + 14) {
+            v.stability = Math.max(0, v.stability - 18 * dt);
+            v.speed *= 0.992;
+            v.impactFlash = Math.max(v.impactFlash, 0.35);
+            v.lastAlert = "CRUSHING PRESSURE — DESCEND NOW";
+          }
+        } else {
+          state.crushingDepthY = 0;
         }
 
         state.depth = 3700 + (v.y / state.viewport.height) * 420;
@@ -804,8 +821,41 @@
       this._drawVentPlumes(state);
       this._drawParticles(state);
       this._drawNautilus(state, input);
+      this._drawCrushingDepth(state);
       this._drawTwoNodeInclinometer(state);
       this._drawInstabilityPulse(state);
+    }
+
+    _drawCrushingDepth(state) {
+      if (state.level < 2 || !state.crushingDepthActive || state.crushingDepthY <= 0) return;
+
+      const ctx = this.ctx;
+      const { width } = state.viewport;
+      const lineY = state.py(state.crushingDepthY);
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(0, 0, 0, lineY + 24);
+      grad.addColorStop(0, "rgba(18, 4, 14, 0.88)");
+      grad.addColorStop(0.75, "rgba(120, 22, 42, 0.42)");
+      grad.addColorStop(1, "rgba(255, 70, 80, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, lineY + 24);
+
+      // Dashed pressure threshold line
+      ctx.strokeStyle = "rgba(255, 93, 93, 0.78)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.moveTo(0, lineY);
+      ctx.lineTo(width, lineY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = "#ff8585";
+      ctx.font = "700 10px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "right";
+      ctx.fillText("CRUSHING DEPTH FRONT", width - 24, Math.max(18, lineY - 6));
+      ctx.restore();
     }
 
     _stateColor(balanceState) {
@@ -1212,6 +1262,7 @@
     toggleLevel() {
       this.state.level = this.state.level === 1 ? 2 : 1;
       this.state.crushingDepthActive = this.state.level >= 2;
+      this.state.crushingDepthY = this.state.level >= 2 ? 0.08 : 0;
       this.updateHud();
     }
 
