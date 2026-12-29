@@ -70,6 +70,76 @@
   ];
 
   // =========================================================================
+  // 1B. PROCEDURAL WEB AUDIO SOUND ENGINE
+  // =========================================================================
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this._lastWarn = 0;
+    }
+
+    unlock() {
+      if (this.muted) return;
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      return this.muted;
+    }
+
+    _tone(freqStart, freqEnd, duration, type = "sine", gainPeak = 0.08) {
+      if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playDash() {
+      this._tone(160, 420, 0.18, "triangle", 0.06);
+    }
+
+    playImpact() {
+      this._tone(110, 42, 0.22, "sawtooth", 0.07);
+    }
+
+    playWarning() {
+      const now = performance.now();
+      if (now - this._lastWarn < 900) return;
+      this._lastWarn = now;
+      this._tone(520, 440, 0.12, "sine", 0.045);
+    }
+
+    playLevelComplete() {
+      this._tone(330, 440, 0.18, "triangle", 0.07);
+      setTimeout(() => this._tone(440, 660, 0.28, "triangle", 0.07), 120);
+    }
+
+    playFail() {
+      this._tone(190, 58, 0.42, "sawtooth", 0.08);
+    }
+  }
+
+  // =========================================================================
   // 2. INPUT HANDLER (Keyboard + Mouse)
   // =========================================================================
   class InputController {
@@ -1253,6 +1323,10 @@
       this.state = new GameState(window.innerWidth, window.innerHeight);
       this.physics = new PhysicsEngine();
       this.renderer = new Renderer(this.canvas);
+      this.sound = new SoundEngine();
+      this._wasDash = false;
+      this._wasImpact = false;
+      this._lastMode = "ready";
       this.input = new InputController(
         this.canvas,
         () => {
@@ -1272,7 +1346,15 @@
 
     init() {
       this.input.attach();
+      window.addEventListener("keydown", (e) => {
+        this.sound.unlock();
+        if (e.code === "KeyM") {
+          const muted = this.sound.toggleMute();
+          this.statusText.textContent = muted ? "AUDIO MUTED (M TO UNMUTE)" : "AUDIO ENABLED";
+        }
+      });
       this.startButton.addEventListener("click", () => {
+        this.sound.unlock();
         if (this.state.mode === "level1_complete") {
           this.startLevel(2);
         } else if (this.state.mode === "failed") {
@@ -1407,6 +1489,28 @@
       while (this.accumulator >= CONFIG.fixedDt) {
         this.physics.step(this.state, this.input.keys, CONFIG.fixedDt);
         this.accumulator -= CONFIG.fixedDt;
+      }
+
+      // Trigger edge-detected sound effects
+      const v = this.state.vessel;
+      if (v.dashActive && !this._wasDash) this.sound.playDash();
+      this._wasDash = v.dashActive;
+
+      const isImpact = v.impactFlash > 0.5;
+      if (isImpact && !this._wasImpact) this.sound.playImpact();
+      this._wasImpact = isImpact;
+
+      if (this.state.mode === "running" && v.balanceState === "critical") {
+        this.sound.playWarning();
+      }
+
+      if (this.state.mode !== this._lastMode) {
+        if (this.state.mode === "level1_complete" || this.state.mode === "complete") {
+          this.sound.playLevelComplete();
+        } else if (this.state.mode === "failed") {
+          this.sound.playFail();
+        }
+        this._lastMode = this.state.mode;
       }
 
       // Render current state
