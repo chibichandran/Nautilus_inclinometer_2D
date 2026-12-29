@@ -156,6 +156,10 @@
         pitch: 0,
         speed: 0,
         ballastTrim: 0,      // -1 (aft heavy / nose up) to +1 (fore heavy / nose down)
+        requiredTrim: 0,     // slope-matched ideal ballast trim
+        tiltOffset: 0,       // extra roll/tilt caused by ballast imbalance
+        stability: 100,      // 0..100 stability percentage
+        balanceState: "balanced", // "balanced" | "caution" | "critical"
         plumbAngle: 0,       // pendulum angle relative to rig frame
         plumbVel: 0,
         airborne: false,
@@ -186,6 +190,10 @@
       this.vessel.pitch = 0;
       this.vessel.speed = 0;
       this.vessel.ballastTrim = 0;
+      this.vessel.requiredTrim = 0;
+      this.vessel.tiltOffset = 0;
+      this.vessel.stability = 100;
+      this.vessel.balanceState = "balanced";
       this.vessel.plumbAngle = 0;
       this.vessel.plumbVel = 0;
       this.vessel.airborne = false;
@@ -298,10 +306,34 @@
 
         const surface = this.sampleTierSurface(state, v.tierIndex, v.x);
         if (surface) {
+          // Calculate ideal counter-ballast for current terrain slope
+          v.requiredTrim = Math.max(-1, Math.min(1, -surface.slope * 2.8));
+          const balanceError = Math.abs(v.ballastTrim - v.requiredTrim);
+
+          // Update stability & balance state
+          if (balanceError < 0.32) {
+            v.stability = Math.min(100, v.stability + 22 * dt);
+            v.balanceState = "balanced";
+          } else if (balanceError < 0.68) {
+            v.stability = Math.max(0, v.stability - 8 * dt);
+            v.balanceState = "caution";
+          } else {
+            v.stability = Math.max(0, v.stability - 22 * dt);
+            v.balanceState = "critical";
+          }
+
+          // Imbalance adds extra tilt and slight wobble
+          const wobble = v.balanceState === "critical" ? Math.sin(state.elapsed * 16) * 0.05 : 0;
+          const targetTilt = (v.ballastTrim - v.requiredTrim) * 0.22 + wobble;
+          v.tiltOffset += (targetTilt - v.tiltOffset) * Math.min(1, dt * 8);
+
+          const stabilityFactor = 0.55 + 0.45 * (v.stability / 100);
+          v.speed *= (0.996 + 0.004 * stabilityFactor);
+
           const targetY = surface.y - 16;
           if (!v.airborne) {
             v.y = targetY;
-            const targetPitch = surface.slope + v.ballastTrim * 0.14;
+            const targetPitch = surface.slope + v.tiltOffset;
             v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 10);
           } else {
             v.vy += 420 * dt;
@@ -739,13 +771,28 @@
       this._drawBallastChamber(ctx, -18, -1, 13, 14, aftFill);
       this._drawBallastChamber(ctx, 18, -1, 13, 14, foreFill);
 
-      // Central Plumb-Bob Inclinometer Housing
+      // Central Plumb-Bob Inclinometer Housing (color reflects stability state)
+      const gaugeColor =
+        v.balanceState === "critical"
+          ? "#ff5d5d"
+          : v.balanceState === "caution"
+            ? "#ffbe4d"
+            : "#4ad6ff";
+
       ctx.fillStyle = "#071622";
-      ctx.strokeStyle = "#ffbe4d";
+      ctx.strokeStyle = gaugeColor;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(0, -2, 10, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
+
+      // Live stability ring arc around plumb-bob housing
+      const stabFrac = Math.max(0, Math.min(1, v.stability / 100));
+      ctx.strokeStyle = gaugeColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -2, 12.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * stabFrac);
       ctx.stroke();
 
       // Swinging plumb-bob pendulum inside central gauge
@@ -851,11 +898,23 @@
     }
 
     updateHud() {
-      const pitchDeg = (this.state.vessel.pitch * 180) / Math.PI;
-      const knots = this.state.vessel.speed / 18;
+      const v = this.state.vessel;
+      const pitchDeg = (v.pitch * 180) / Math.PI;
+      const knots = v.speed / 18;
       this.depthValue.textContent = `${Math.round(this.state.depth)} m`;
       this.pitchValue.textContent = `${pitchDeg >= 0 ? "+" : ""}${pitchDeg.toFixed(1)}°`;
       this.speedValue.textContent = `${knots.toFixed(1)} kt`;
+
+      if (this.state.mode === "running") {
+        const stab = Math.round(v.stability);
+        if (v.balanceState === "critical") {
+          this.statusText.textContent = `CRITICAL TILT (${stab}% STAB) — COUNTER-TRIM BALLAST`;
+        } else if (v.balanceState === "caution") {
+          this.statusText.textContent = `ADJUST BALLAST (${stab}% STAB) — HOLD A/D OR ←/→`;
+        } else {
+          this.statusText.textContent = `BALANCED (${stab}% STAB) — OPTIMAL TRENCH TRIM`;
+        }
+      }
     }
 
     _loop(now) {
