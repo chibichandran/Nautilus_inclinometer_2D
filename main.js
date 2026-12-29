@@ -404,11 +404,14 @@
         v.ballastTrim += (targetTrim - v.ballastTrim) * Math.min(1, dt * 6);
 
         // Dual battery dash logic (independent cells, clamped to >= 0)
+        // Level 2 increases dash demand slightly to reward tactical bursts
         const hasEnergy = v.batteries.port > 0 || v.batteries.stbd > 0;
         v.dashActive = input.boost && hasEnergy;
+        const portDrain = state.level >= 2 ? 30 : 26;
+        const stbdDrain = state.level >= 2 ? 25 : 21;
         if (v.dashActive) {
-          v.batteries.port = Math.max(0, v.batteries.port - 26 * dt);
-          v.batteries.stbd = Math.max(0, v.batteries.stbd - 21 * dt);
+          v.batteries.port = Math.max(0, v.batteries.port - portDrain * dt);
+          v.batteries.stbd = Math.max(0, v.batteries.stbd - stbdDrain * dt);
         } else {
           v.batteries.port = Math.min(100, v.batteries.port + 8 * dt);
           v.batteries.stbd = Math.min(100, v.batteries.stbd + 9 * dt);
@@ -539,6 +542,10 @@
             v.speed *= 0.992;
             v.impactFlash = Math.max(v.impactFlash, 0.35);
             v.lastAlert = "CRUSHING PRESSURE — DESCEND NOW";
+          }
+          if (v.stability <= 0) {
+            v.lastAlert = "LOAD TIPPED — PRESS R TO RETRY";
+            v.speed *= 0.94;
           }
         } else {
           state.crushingDepthY = 0;
@@ -1334,6 +1341,8 @@
           this.statusText.textContent = `LVL ${this.state.level} • CRITICAL TILT (${stab}% STAB) — COUNTER-TRIM BALLAST`;
         } else if (v.balanceState === "caution") {
           this.statusText.textContent = `LVL ${this.state.level} • ADJUST BALLAST (${stab}% STAB) — A/D OR ←/→`;
+        } else if (this.state.level >= 2) {
+          this.statusText.textContent = `LVL 2 • BALANCED (${stab}% STAB) — OUTRUN CRUSHING DEPTH`;
         } else {
           this.statusText.textContent = `LVL ${this.state.level} • BALANCED (${stab}% STAB) — CRUSHING GRADIENTS INACTIVE`;
         }
