@@ -73,7 +73,7 @@
   // 2. INPUT HANDLER (Keyboard + Mouse)
   // =========================================================================
   class InputController {
-    constructor(canvas, onStart, onReset) {
+    constructor(canvas, onStart, onReset, onToggleLevel) {
       this.canvas = canvas;
       this.keys = {
         thrust: false,
@@ -88,6 +88,7 @@
       this._dragStartX = 0;
       this._onStart = onStart;
       this._onReset = onReset;
+      this._onToggleLevel = onToggleLevel;
 
       this._handleKeyDown = this._handleKeyDown.bind(this);
       this._handleKeyUp = this._handleKeyUp.bind(this);
@@ -152,6 +153,8 @@
         this._onStart();
       } else if (event.code === "KeyR" && this._onReset) {
         this._onReset();
+      } else if (event.code === "KeyL" && this._onToggleLevel) {
+        this._onToggleLevel();
       }
       this._setKey(event.code, true);
     }
@@ -224,6 +227,8 @@
         plumbVel: 0,
         nodes: {
           aft: { angle: 0, vel: 0, state: "balanced" },
+          midA: { angle: 0, vel: 0, state: "balanced" },
+          midF: { angle: 0, vel: 0, state: "balanced" },
           fore: { angle: 0, vel: 0, state: "balanced" },
         },
         airborne: false,
@@ -270,6 +275,12 @@
       this.vessel.nodes.aft.angle = 0;
       this.vessel.nodes.aft.vel = 0;
       this.vessel.nodes.aft.state = "balanced";
+      this.vessel.nodes.midA.angle = 0;
+      this.vessel.nodes.midA.vel = 0;
+      this.vessel.nodes.midA.state = "balanced";
+      this.vessel.nodes.midF.angle = 0;
+      this.vessel.nodes.midF.vel = 0;
+      this.vessel.nodes.midF.state = "balanced";
       this.vessel.nodes.fore.angle = 0;
       this.vessel.nodes.fore.vel = 0;
       this.vessel.nodes.fore.state = "balanced";
@@ -280,6 +291,12 @@
       this.vessel.collisionCooldown = 0;
       this.vessel.impactFlash = 0;
       this.vessel.lastAlert = "";
+    }
+
+    toggleLevel() {
+      this.state.level = this.state.level === 1 ? 2 : 1;
+      this.state.crushingDepthActive = this.state.level >= 2;
+      this.updateHud();
     }
 
     start() {
@@ -530,13 +547,20 @@
       v.plumbVel += accelPlumb * dt;
       v.plumbAngle += v.plumbVel * dt;
 
-      // Two-node Level 1 inclinometer physics (Aft & Fore coordinated nodes)
+      // Multi-node inclinometer physics (Level 1: 2 nodes, Level 2: 4 nodes)
       const trimDelta = v.ballastTrim - v.requiredTrim;
       const aftTarget = Math.max(-0.85, Math.min(0.85, -trimDelta * 0.72 + v.pitch * 0.45));
       const foreTarget = Math.max(-0.85, Math.min(0.85, trimDelta * 0.72 + v.pitch * 0.45));
 
       this._stepNode(v.nodes.aft, aftTarget, dt);
       this._stepNode(v.nodes.fore, foreTarget, dt);
+
+      if (state.level >= 2) {
+        const midATarget = Math.max(-0.85, Math.min(0.85, -trimDelta * 0.48 + Math.sin(state.elapsed * 2.2) * 0.08 + v.pitch * 0.38));
+        const midFTarget = Math.max(-0.85, Math.min(0.85, trimDelta * 0.48 - Math.sin(state.elapsed * 2.0) * 0.08 + v.pitch * 0.38));
+        this._stepNode(v.nodes.midA, midATarget, dt);
+        this._stepNode(v.nodes.midF, midFTarget, dt);
+      }
     }
 
     _stepNode(node, targetAngle, dt) {
@@ -793,15 +817,27 @@
     _drawTwoNodeInclinometer(state) {
       const ctx = this.ctx;
       const { width, height } = state.viewport;
-      const { aft, fore } = state.vessel.nodes;
+      const { aft, midA, midF, fore } = state.vessel.nodes;
+      const isMulti = state.level >= 2;
 
-      const panelW = 244;
+      const nodeList = isMulti
+        ? [
+            { node: aft, label: "AFT" },
+            { node: midA, label: "MID-A" },
+            { node: midF, label: "MID-F" },
+            { node: fore, label: "FORE" },
+          ]
+        : [
+            { node: aft, label: "AFT NODE" },
+            { node: fore, label: "FORE NODE" },
+          ];
+
+      const panelW = isMulti ? 360 : 244;
       const panelH = 84;
       const px = (width - panelW) / 2;
       const py = height - panelH - 42;
 
       ctx.save();
-      // Subtle translucent abyssal panel
       ctx.fillStyle = "rgba(4, 18, 32, 0.78)";
       ctx.strokeStyle = "rgba(74, 214, 255, 0.28)";
       ctx.lineWidth = 1.2;
@@ -810,22 +846,31 @@
       ctx.fill();
       ctx.stroke();
 
-      // Bridge connector line between the two nodes
+      // Bridge connector line between nodes
       ctx.strokeStyle = "rgba(74, 214, 255, 0.3)";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(px + 68, py + 44);
-      ctx.lineTo(px + panelW - 68, py + 44);
+      ctx.moveTo(px + 52, py + 46);
+      ctx.lineTo(px + panelW - 52, py + 46);
       ctx.stroke();
 
       // Level label
       ctx.fillStyle = "rgba(138, 176, 199, 0.85)";
       ctx.font = "600 9px ui-monospace, Consolas, monospace";
       ctx.textAlign = "center";
-      ctx.fillText("LVL 1 DUAL-NODE INCLINOMETER", px + panelW / 2, py + 14);
+      ctx.fillText(
+        isMulti ? "LVL 2 QUAD-NODE INCLINOMETER" : "LVL 1 DUAL-NODE INCLINOMETER",
+        px + panelW / 2,
+        py + 14
+      );
 
-      this._drawSingleNodeGauge(ctx, px + 52, py + 46, aft, "AFT NODE", state.elapsed);
-      this._drawSingleNodeGauge(ctx, px + panelW - 52, py + 46, fore, "FORE NODE", state.elapsed);
+      const spacing = isMulti
+        ? (panelW - 104) / (nodeList.length - 1)
+        : panelW - 104;
+      nodeList.forEach((item, idx) => {
+        const cx = px + 52 + idx * spacing;
+        this._drawSingleNodeGauge(ctx, cx, py + 46, item.node, item.label, state.elapsed);
+      });
       ctx.restore();
     }
 
@@ -1140,7 +1185,8 @@
         () => {
           if (this.state.mode === "ready") this.start();
         },
-        () => this.reset()
+        () => this.reset(),
+        () => this.toggleLevel()
       );
 
       this.rafId = null;
@@ -1161,6 +1207,12 @@
       this.updateHud();
       this.lastTime = performance.now();
       this.rafId = requestAnimationFrame(this._loop);
+    }
+
+    toggleLevel() {
+      this.state.level = this.state.level === 1 ? 2 : 1;
+      this.state.crushingDepthActive = this.state.level >= 2;
+      this.updateHud();
     }
 
     start() {
