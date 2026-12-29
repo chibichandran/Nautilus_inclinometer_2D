@@ -199,6 +199,8 @@
   class GameState {
     constructor(width, height) {
       this.mode = "ready"; // "ready" | "running"
+      this.level = 1;
+      this.crushingDepthActive = false; // Inactive throughout Level 1 intro
       this.elapsed = 0;
       this.depth = 3820;
       this.viewport = {
@@ -245,6 +247,8 @@
 
     reset() {
       this.mode = "ready";
+      this.level = 1;
+      this.crushingDepthActive = false;
       this.elapsed = 0;
       this.depth = 3820;
       this.vessel.tierIndex = 0;
@@ -1168,12 +1172,14 @@
 
       if (this.state.mode === "running") {
         const stab = Math.round(v.stability);
-        if (v.balanceState === "critical") {
-          this.statusText.textContent = `CRITICAL TILT (${stab}% STAB) — COUNTER-TRIM BALLAST`;
+        if (v.impactFlash > 0.1 && v.lastAlert) {
+          this.statusText.textContent = `LVL ${this.state.level} • ${v.lastAlert}`;
+        } else if (v.balanceState === "critical") {
+          this.statusText.textContent = `LVL ${this.state.level} • CRITICAL TILT (${stab}% STAB) — COUNTER-TRIM BALLAST`;
         } else if (v.balanceState === "caution") {
-          this.statusText.textContent = `ADJUST BALLAST (${stab}% STAB) — HOLD A/D OR ←/→`;
+          this.statusText.textContent = `LVL ${this.state.level} • ADJUST BALLAST (${stab}% STAB) — A/D OR ←/→`;
         } else {
-          this.statusText.textContent = `BALANCED (${stab}% STAB) — OPTIMAL TRENCH TRIM`;
+          this.statusText.textContent = `LVL ${this.state.level} • BALANCED (${stab}% STAB) — CRUSHING GRADIENTS INACTIVE`;
         }
       }
     }
