@@ -226,6 +226,9 @@
         },
         airborne: false,
         vy: 0,
+        collisionCooldown: 0,
+        impactFlash: 0,
+        lastAlert: "",
       };
       this.particles = [];
       this.plumes = [];
@@ -265,6 +268,9 @@
       this.vessel.nodes.fore.vel = 0;
       this.vessel.nodes.fore.state = "balanced";
       this.vessel.airborne = false;
+      this.vessel.collisionCooldown = 0;
+      this.vessel.impactFlash = 0;
+      this.vessel.lastAlert = "";
     }
 
     start() {
@@ -357,6 +363,9 @@
       const v = state.vessel;
       const tierDir = v.tierIndex % 2 === 0 ? 1 : -1;
 
+      if (v.collisionCooldown > 0) v.collisionCooldown = Math.max(0, v.collisionCooldown - dt);
+      if (v.impactFlash > 0) v.impactFlash = Math.max(0, v.impactFlash - dt * 2.5);
+
       if (state.mode === "running") {
         // Ballast trim control: keyboard overrides mouse drag smoothly
         const keyTrim = (input.pitchDown ? 1 : 0) - (input.pitchUp ? 1 : 0);
@@ -415,9 +424,20 @@
             v.vy += 460 * dt;
             v.y += v.vy * dt;
             if (v.y >= targetY) {
+              const impactSpeed = v.vy;
+              const angleError = Math.abs(v.pitch - surface.slope);
               v.y = targetY;
               v.vy = 0;
               v.airborne = false;
+
+              // Unsafe landing check (with cooldown to prevent duplicate triggers)
+              if (v.collisionCooldown <= 0 && (impactSpeed > 220 || angleError > 0.35)) {
+                v.stability = Math.max(0, v.stability - 14);
+                v.speed *= 0.72;
+                v.impactFlash = 0.7;
+                v.collisionCooldown = 0.65;
+                v.lastAlert = "UNSAFE LANDING — STABILIZE RIG";
+              }
             }
           }
         } else {
@@ -450,6 +470,25 @@
         const minX = state.px(0.09);
         const maxX = state.px(0.91);
         v.x = Math.max(minX, Math.min(maxX, v.x));
+
+        // Check collisions against hydrothermal vent chimneys (with cooldown)
+        if (v.collisionCooldown <= 0) {
+          for (const vent of VENT_DEFS) {
+            const vx = state.px(vent.x);
+            const vyTop = state.py(vent.y) - vent.h;
+            const vyBot = state.py(vent.y);
+            const hitX = Math.abs(v.x - vx) < vent.w * 0.65 + 22;
+            const hitY = v.y + 12 > vyTop && v.y - 12 < vyBot;
+            if (hitX && hitY) {
+              v.speed *= 0.62;
+              v.stability = Math.max(0, v.stability - 12);
+              v.impactFlash = 0.65;
+              v.collisionCooldown = 0.7;
+              v.lastAlert = "VENT CONTACT — TRIM CLEARANCE";
+              break;
+            }
+          }
+        }
 
         state.depth = 3700 + (v.y / state.viewport.height) * 420;
       } else {
