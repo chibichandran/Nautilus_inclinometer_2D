@@ -1106,6 +1106,9 @@
       this.overlay = document.getElementById("overlay");
       this.startButton = document.getElementById("startButton");
       this.resetButton = document.getElementById("resetButton");
+      this.progressValue = document.getElementById("progressValue");
+      this.stabilityValue = document.getElementById("stabilityValue");
+      this.plumbValue = document.getElementById("plumbValue");
       this.depthValue = document.getElementById("depthValue");
       this.pitchValue = document.getElementById("pitchValue");
       this.speedValue = document.getElementById("speedValue");
@@ -1165,7 +1168,31 @@
     updateHud() {
       const v = this.state.vessel;
       const pitchDeg = (v.pitch * 180) / Math.PI;
+      const plumbDeg = (v.plumbAngle * 180) / Math.PI;
       const knots = v.speed / 18;
+      const stab = Math.round(v.stability);
+
+      // Compute switchback progress across the 4 tiers
+      const tierPct = v.tierIndex % 2 === 0
+        ? Math.max(0, Math.min(1, v.x / this.state.viewport.width))
+        : Math.max(0, Math.min(1, 1 - v.x / this.state.viewport.width));
+      const overallPct = Math.round(((v.tierIndex + tierPct) / SWITCHBACK_TIERS.length) * 100);
+
+      if (this.progressValue) {
+        this.progressValue.textContent = `T${v.tierIndex + 1} • ${overallPct}%`;
+      }
+      if (this.stabilityValue) {
+        this.stabilityValue.textContent = `${stab}%`;
+        this.stabilityValue.style.color =
+          v.balanceState === "critical"
+            ? "#ff5d5d"
+            : v.balanceState === "caution"
+              ? "#ffbe4d"
+              : "#4ad6ff";
+      }
+      if (this.plumbValue) {
+        this.plumbValue.textContent = `${plumbDeg >= 0 ? "+" : ""}${plumbDeg.toFixed(1)}°`;
+      }
       this.depthValue.textContent = `${Math.round(this.state.depth)} m`;
       this.pitchValue.textContent = `${pitchDeg >= 0 ? "+" : ""}${pitchDeg.toFixed(1)}°`;
       this.speedValue.textContent = `${knots.toFixed(1)} kt`;
