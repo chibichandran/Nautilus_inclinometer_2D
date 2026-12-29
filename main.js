@@ -162,6 +162,10 @@
         balanceState: "balanced", // "balanced" | "caution" | "critical"
         plumbAngle: 0,       // pendulum angle relative to rig frame
         plumbVel: 0,
+        nodes: {
+          aft: { angle: 0, vel: 0, state: "balanced" },
+          fore: { angle: 0, vel: 0, state: "balanced" },
+        },
         airborne: false,
         vy: 0,
       };
@@ -196,6 +200,12 @@
       this.vessel.balanceState = "balanced";
       this.vessel.plumbAngle = 0;
       this.vessel.plumbVel = 0;
+      this.vessel.nodes.aft.angle = 0;
+      this.vessel.nodes.aft.vel = 0;
+      this.vessel.nodes.aft.state = "balanced";
+      this.vessel.nodes.fore.angle = 0;
+      this.vessel.nodes.fore.vel = 0;
+      this.vessel.nodes.fore.state = "balanced";
       this.vessel.airborne = false;
     }
 
@@ -387,13 +397,38 @@
         v.speed = 0;
       }
 
-      // Damped pendulum physics for the plumb-bob inclinometer
+      // Damped pendulum physics for the central plumb-bob inclinometer
       const targetPlumb = -v.pitch + v.ballastTrim * 0.12;
       const stiffness = 24;
       const damping = 5.5;
       const accelPlumb = (targetPlumb - v.plumbAngle) * stiffness - v.plumbVel * damping;
       v.plumbVel += accelPlumb * dt;
       v.plumbAngle += v.plumbVel * dt;
+
+      // Two-node Level 1 inclinometer physics (Aft & Fore coordinated nodes)
+      const trimDelta = v.ballastTrim - v.requiredTrim;
+      const aftTarget = Math.max(-0.85, Math.min(0.85, -trimDelta * 0.72 + v.pitch * 0.45));
+      const foreTarget = Math.max(-0.85, Math.min(0.85, trimDelta * 0.72 + v.pitch * 0.45));
+
+      this._stepNode(v.nodes.aft, aftTarget, dt);
+      this._stepNode(v.nodes.fore, foreTarget, dt);
+    }
+
+    _stepNode(node, targetAngle, dt) {
+      const stiffness = 28;
+      const damping = 6.0;
+      const accel = (targetAngle - node.angle) * stiffness - node.vel * damping;
+      node.vel += accel * dt;
+      node.angle += node.vel * dt;
+
+      const absA = Math.abs(node.angle);
+      if (absA < 0.24) {
+        node.state = "balanced";
+      } else if (absA < 0.48) {
+        node.state = "caution";
+      } else {
+        node.state = "critical";
+      }
     }
 
     _updateParticles(state, dt) {
@@ -620,6 +655,126 @@
       this._drawVentPlumes(state);
       this._drawParticles(state);
       this._drawNautilus(state, input);
+      this._drawTwoNodeInclinometer(state);
+      this._drawInstabilityPulse(state);
+    }
+
+    _stateColor(balanceState) {
+      if (balanceState === "critical") return "#ff5d5d";
+      if (balanceState === "caution") return "#ffbe4d";
+      return "#4ad6ff";
+    }
+
+    _drawTwoNodeInclinometer(state) {
+      const ctx = this.ctx;
+      const { width, height } = state.viewport;
+      const { aft, fore } = state.vessel.nodes;
+
+      const panelW = 244;
+      const panelH = 84;
+      const px = (width - panelW) / 2;
+      const py = height - panelH - 42;
+
+      ctx.save();
+      // Subtle translucent abyssal panel
+      ctx.fillStyle = "rgba(4, 18, 32, 0.78)";
+      ctx.strokeStyle = "rgba(74, 214, 255, 0.28)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(px, py, panelW, panelH, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bridge connector line between the two nodes
+      ctx.strokeStyle = "rgba(74, 214, 255, 0.3)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px + 68, py + 44);
+      ctx.lineTo(px + panelW - 68, py + 44);
+      ctx.stroke();
+
+      // Level label
+      ctx.fillStyle = "rgba(138, 176, 199, 0.85)";
+      ctx.font = "600 9px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("LVL 1 DUAL-NODE INCLINOMETER", px + panelW / 2, py + 14);
+
+      this._drawSingleNodeGauge(ctx, px + 52, py + 46, aft, "AFT NODE", state.elapsed);
+      this._drawSingleNodeGauge(ctx, px + panelW - 52, py + 46, fore, "FORE NODE", state.elapsed);
+      ctx.restore();
+    }
+
+    _drawSingleNodeGauge(ctx, cx, cy, node, label, elapsed) {
+      const r = 24;
+      const color = this._stateColor(node.state);
+
+      // Pulsing warning halo when unstable
+      if (node.state === "critical") {
+        const pulse = 0.22 + 0.16 * Math.sin(elapsed * 12);
+        ctx.fillStyle = `rgba(255, 93, 93, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer node ring
+      ctx.fillStyle = "#061420";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = node.state === "critical" ? 2.4 : 1.7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Safe center balance zone tick
+      ctx.strokeStyle = "rgba(74, 214, 255, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 4, Math.PI * 0.42, Math.PI * 0.58);
+      ctx.stroke();
+
+      // Plumb-bob pendulum
+      ctx.save();
+      ctx.translate(cx, cy - r + 7);
+      ctx.rotate(node.angle);
+      ctx.strokeStyle = "rgba(255, 224, 150, 0.85)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, r + 5);
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, r + 3);
+      ctx.lineTo(3.5, r + 3);
+      ctx.lineTo(0, r + 9.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Label
+      ctx.fillStyle = "rgba(230, 246, 255, 0.8)";
+      ctx.font = "600 8px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(label, cx, cy + r + 11);
+    }
+
+    _drawInstabilityPulse(state) {
+      const { aft, fore } = state.vessel.nodes;
+      if (state.mode !== "running") return;
+      if (aft.state !== "critical" && fore.state !== "critical") return;
+
+      const { width, height } = state.viewport;
+      const pulse = 0.08 + 0.06 * Math.sin(state.elapsed * 10);
+      const grad = this.ctx.createRadialGradient(
+        width / 2, height / 2, Math.min(width, height) * 0.34,
+        width / 2, height / 2, Math.max(width, height) * 0.65
+      );
+      grad.addColorStop(0, "rgba(255, 70, 70, 0)");
+      grad.addColorStop(1, `rgba(255, 70, 70, ${pulse})`);
+      this.ctx.fillStyle = grad;
+      this.ctx.fillRect(0, 0, width, height);
     }
 
     _drawCausticRays(state) {
