@@ -229,6 +229,7 @@
         airborne: false,
         vy: 0,
         batteries: { port: 100, stbd: 100 }, // Independent dual battery cells (0..100)
+        dashActive: false,
         collisionCooldown: 0,
         impactFlash: 0,
         lastAlert: "",
@@ -275,6 +276,7 @@
       this.vessel.airborne = false;
       this.vessel.batteries.port = 100;
       this.vessel.batteries.stbd = 100;
+      this.vessel.dashActive = false;
       this.vessel.collisionCooldown = 0;
       this.vessel.impactFlash = 0;
       this.vessel.lastAlert = "";
@@ -383,8 +385,8 @@
 
         // Dual battery dash logic (independent cells, clamped to >= 0)
         const hasEnergy = v.batteries.port > 0 || v.batteries.stbd > 0;
-        const boostActive = input.boost && hasEnergy;
-        if (boostActive) {
+        v.dashActive = input.boost && hasEnergy;
+        if (v.dashActive) {
           v.batteries.port = Math.max(0, v.batteries.port - 26 * dt);
           v.batteries.stbd = Math.max(0, v.batteries.stbd - 21 * dt);
         } else {
@@ -392,8 +394,8 @@
           v.batteries.stbd = Math.min(100, v.batteries.stbd + 9 * dt);
         }
 
-        // Drive speed along the switchback direction with accel, brake & boost
-        const targetBase = CONFIG.baseCruiseSpeed + (boostActive ? CONFIG.boostSpeedBonus : 0);
+        // Drive speed along the switchback direction with accel, brake & dash
+        const targetBase = CONFIG.baseCruiseSpeed + (v.dashActive ? CONFIG.boostSpeedBonus : 0);
         const accel = input.thrust ? CONFIG.thrustAccel : 0;
         const brake = input.brake ? -280 : 0;
         const slopeAssist = Math.sin(v.pitch) * tierDir * 120;
@@ -1092,11 +1094,12 @@
       ctx.fill();
       ctx.restore();
 
-      // Rear thruster flare
-      if (state.mode === "running" && (input.thrust || input.boost)) {
-        const flareLen = input.boost ? 28 : 16;
+      // Rear thruster flare (elongated & brighter during active dash)
+      if (state.mode === "running" && (input.thrust || v.dashActive)) {
+        const flareLen = v.dashActive ? 38 : 16;
         const flareGrad = ctx.createLinearGradient(-30, -1, -30 - flareLen, -1);
-        flareGrad.addColorStop(0, "#4ad6ff");
+        flareGrad.addColorStop(0, v.dashActive ? "#ffbe4d" : "#4ad6ff");
+        flareGrad.addColorStop(0.45, "#4ad6ff");
         flareGrad.addColorStop(1, "rgba(74, 214, 255, 0)");
         ctx.fillStyle = flareGrad;
         ctx.beginPath();
