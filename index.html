@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Nautilus Inclinometer G0562</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas" aria-label="Nautilus Inclinometer G0562 Game Canvas"></canvas>
+
+    <!-- HUD Overlay -->
+    <header class="hud hud-top" aria-live="polite">
+      <div class="hud-brand">
+        <span class="badge">G0562</span>
+        <h1>Nautilus Inclinometer</h1>
+      </div>
+
+      <div class="hud-metrics">
+        <div class="metric">
+          <span class="metric-label">DEPTH</span>
+          <span id="depthValue" class="metric-value">0 m</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">INCLINATION</span>
+          <span id="pitchValue" class="metric-value">0.0°</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">SPEED</span>
+          <span id="speedValue" class="metric-value">0.0 kt</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Start / Ready Overlay -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-card">
+        <p class="eyebrow">ABYSSAL TRENCH RACING</p>
+        <h2>Nautilus Inclinometer <span>G0562</span></h2>
+        <p class="subtitle">
+          Pilot the Nautilus through the abyssal trench. Balance your inclination,
+          hold your line, and race to the deepest basin.
+        </p>
+        <div class="controls-hint">
+          <span><kbd>↑</kbd>/<kbd>W</kbd> Thrust</span>
+          <span><kbd>←</kbd>/<kbd>→</kbd> or <kbd>A</kbd>/<kbd>D</kbd> Pitch</span>
+          <span><kbd>Space</kbd> Boost</span>
+        </div>
+        <button id="startButton" class="btn-primary" type="button">Launch Dive</button>
+      </div>
+    </div>
+
+    <!-- Compact Footer Controls for Touch / Accessibility -->
+    <footer class="hud hud-bottom">
+      <span id="statusText" class="status-text">SYSTEMS READY — PRESS LAUNCH</span>
+      <button id="resetButton" class="btn-ghost" type="button" hidden>Reset</button>
+    </footer>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
