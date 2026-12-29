@@ -484,20 +484,21 @@
             }
           }
         } else {
-          // Transition to the next switchback tier below (or loop to top)
+        // Transition to the next switchback tier below (or complete the level)
           v.airborne = true;
-          v.vy += 420 * dt;
+          v.vy += 460 * dt;
           v.y += v.vy * dt;
 
-          const nextTier = (v.tierIndex + 1) % SWITCHBACK_TIERS.length;
+          const nextTier = v.tierIndex + 1;
           if (v.tierIndex === SWITCHBACK_TIERS.length - 1) {
-            // Reached the basin edge — loop cleanly back to the top switchback
-            v.tierIndex = 0;
-            v.x = state.px(0.12);
-            const top = this.sampleTierSurface(state, 0, v.x);
-            v.y = top ? top.y - 16 : state.py(0.22);
             v.vy = 0;
             v.airborne = false;
+            v.speed = 0;
+            if (state.level === 1) {
+              state.mode = "level1_complete";
+            } else {
+              state.mode = "complete";
+            }
           } else {
             const nextSurf = this.sampleTierSurface(state, nextTier, v.x);
             if (nextSurf && v.y >= nextSurf.y - 16) {
@@ -1223,6 +1224,9 @@
     constructor() {
       this.canvas = document.getElementById("gameCanvas");
       this.overlay = document.getElementById("overlay");
+      this.overlayEyebrow = this.overlay.querySelector(".eyebrow");
+      this.overlayTitle = this.overlay.querySelector("h2");
+      this.overlaySubtitle = this.overlay.querySelector(".subtitle");
       this.startButton = document.getElementById("startButton");
       this.resetButton = document.getElementById("resetButton");
       this.progressValue = document.getElementById("progressValue");
@@ -1256,7 +1260,15 @@
 
     init() {
       this.input.attach();
-      this.startButton.addEventListener("click", () => this.start());
+      this.startButton.addEventListener("click", () => {
+        if (this.state.mode === "level1_complete") {
+          this.startLevel(2);
+        } else if (this.state.mode === "complete") {
+          this.reset();
+        } else {
+          this.startLevel(1);
+        }
+      });
       this.resetButton.addEventListener("click", () => this.reset());
       window.addEventListener("resize", this._handleResize);
 
@@ -1267,25 +1279,48 @@
     }
 
     toggleLevel() {
-      this.state.level = this.state.level === 1 ? 2 : 1;
-      this.state.crushingDepthActive = this.state.level >= 2;
-      this.state.crushingDepthY = this.state.level >= 2 ? 0.08 : 0;
+      const next = this.state.level === 1 ? 2 : 1;
+      this.startLevel(next);
+    }
+
+    startLevel(levelNum) {
+      this.state.reset();
+      this.state.level = levelNum;
+      this.state.crushingDepthActive = levelNum >= 2;
+      this.state.crushingDepthY = levelNum >= 2 ? 0.08 : 0;
+      this.state.start();
+      this.overlay.classList.add("hidden");
+      this.resetButton.hidden = false;
+      this.statusText.textContent =
+        levelNum >= 2
+          ? "LVL 2 ACTIVE — QUAD-NODE & CRUSHING DEPTH"
+          : "LVL 1 ACTIVE — DUAL-NODE INTRO";
       this.updateHud();
     }
 
     start() {
-      this.state.start();
-      this.overlay.classList.add("hidden");
-      this.resetButton.hidden = false;
-      this.statusText.textContent = "DIVE ACTIVE — NAVIGATE THE ABYSSAL SWITCHBACKS";
+      this.startLevel(this.state.level);
     }
 
     reset() {
       this.state.reset();
-      this.overlay.classList.remove("hidden");
+      this._showOverlay(
+        "ABYSSAL TRENCH RACING",
+        'Nautilus Inclinometer <span>G0562</span>',
+        "Pilot the Nautilus through the abyssal trench. Balance your inclination, hold your line, and race to the deepest basin.",
+        "Launch Dive"
+      );
       this.resetButton.hidden = true;
       this.statusText.textContent = "SYSTEMS READY — PRESS LAUNCH";
       this.updateHud();
+    }
+
+    _showOverlay(eyebrow, titleHtml, subtitle, buttonLabel) {
+      if (this.overlayEyebrow) this.overlayEyebrow.textContent = eyebrow;
+      if (this.overlayTitle) this.overlayTitle.innerHTML = titleHtml;
+      if (this.overlaySubtitle) this.overlaySubtitle.textContent = subtitle;
+      this.startButton.textContent = buttonLabel;
+      this.overlay.classList.remove("hidden");
     }
 
     _handleResize() {
@@ -1363,6 +1398,25 @@
       // Render current state
       this.renderer.render(this.state, this.input.keys);
       this.updateHud();
+
+      // Sync progression overlay on level completion / game completion
+      if (this.state.mode === "level1_complete" && this.overlay.classList.contains("hidden")) {
+        this._showOverlay(
+          "STAGE CLEARED",
+          "Level 1 <span>Complete</span>",
+          "Dual-node balance mastered. Prepare for Level 2: quad-node inclinometer and active crushing depth gradients.",
+          "Start Level 2"
+        );
+        this.statusText.textContent = "LEVEL 1 COMPLETE — READY FOR LEVEL 2";
+      } else if (this.state.mode === "complete" && this.overlay.classList.contains("hidden")) {
+        this._showOverlay(
+          "MISSION COMPLETE",
+          "Abyssal Basin <span>Reached</span>",
+          "You cleared both switchback levels and outran the crushing depth front with the Nautilus G0562 intact.",
+          "Play Again"
+        );
+        this.statusText.textContent = "MISSION COMPLETE — PRESS PLAY AGAIN";
+      }
 
       this.rafId = requestAnimationFrame(this._loop);
     }
