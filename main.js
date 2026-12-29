@@ -400,16 +400,19 @@
           const targetTilt = (v.ballastTrim - v.requiredTrim) * 0.22 + wobble;
           v.tiltOffset += (targetTilt - v.tiltOffset) * Math.min(1, dt * 8);
 
+          // Stability affects grip and speed efficiency on steep switchbacks
           const stabilityFactor = 0.55 + 0.45 * (v.stability / 100);
           v.speed *= (0.996 + 0.004 * stabilityFactor);
 
           const targetY = surface.y - 16;
           if (!v.airborne) {
+            // Hard-ground rig to terrain surface to prevent floating or penetration
             v.y = targetY;
+            v.vy = 0;
             const targetPitch = surface.slope + v.tiltOffset;
-            v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 10);
+            v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 12);
           } else {
-            v.vy += 420 * dt;
+            v.vy += 460 * dt;
             v.y += v.vy * dt;
             if (v.y >= targetY) {
               v.y = targetY;
