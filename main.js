@@ -149,10 +149,17 @@
         dpr: Math.min(window.devicePixelRatio || 1, CONFIG.maxDpr),
       };
       this.vessel = {
-        x: width * 0.18,
-        y: height * 0.18,
-        pitch: 0.08,
+        x: width * 0.14,
+        y: height * 0.24 - 16,
+        vx: 0,
+        tierIndex: 0,
+        pitch: 0,
         speed: 0,
+        ballastTrim: 0,      // -1 (aft heavy / nose up) to +1 (fore heavy / nose down)
+        plumbAngle: 0,       // pendulum angle relative to rig frame
+        plumbVel: 0,
+        airborne: false,
+        vy: 0,
       };
       this.particles = [];
       this.plumes = [];
@@ -171,10 +178,17 @@
       this.mode = "ready";
       this.elapsed = 0;
       this.depth = 3820;
-      this.vessel.x = this.px(0.18);
-      this.vessel.y = this.py(0.18);
-      this.vessel.pitch = 0.08;
+      this.vessel.tierIndex = 0;
+      this.vessel.x = this.px(0.14);
+      this.vessel.y = this.py(0.24) - 16;
+      this.vessel.vx = 0;
+      this.vessel.vy = 0;
+      this.vessel.pitch = 0;
       this.vessel.speed = 0;
+      this.vessel.ballastTrim = 0;
+      this.vessel.plumbAngle = 0;
+      this.vessel.plumbVel = 0;
+      this.vessel.airborne = false;
     }
 
     start() {
@@ -231,6 +245,31 @@
   // 4. PHYSICS & SIMULATION ENGINE
   // =========================================================================
   class PhysicsEngine {
+    sampleTierSurface(state, tierIndex, worldX) {
+      const tier = SWITCHBACK_TIERS[tierIndex];
+      if (!tier) return null;
+      const edge = tier.edge;
+      const nx = worldX / state.viewport.width;
+
+      // Sort edge segments left-to-right for interpolation
+      const pts = edge[0][0] <= edge[edge.length - 1][0] ? edge : [...edge].reverse();
+      const minX = pts[0][0];
+      const maxX = pts[pts.length - 1][0];
+      if (nx < minX || nx > maxX) return null;
+
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const [x0, y0] = pts[i];
+        const [x1, y1] = pts[i + 1];
+        if (nx >= x0 && nx <= x1) {
+          const t = (nx - x0) / Math.max(0.0001, x1 - x0);
+          const y = state.py(y0 + (y1 - y0) * t);
+          const slope = Math.atan2(state.py(y1 - y0), state.px(x1 - x0));
+          return { y, slope, dir: tierIndex % 2 === 0 ? 1 : -1 };
+        }
+      }
+      return null;
+    }
+
     step(state, input, dt) {
       state.elapsed += dt;
       this._updateVessel(state, input, dt);
@@ -240,35 +279,89 @@
 
     _updateVessel(state, input, dt) {
       const v = state.vessel;
-      if (state.mode === "running") {
-        const pitchInput = (input.pitchDown ? 1 : 0) - (input.pitchUp ? 1 : 0);
-        v.pitch += pitchInput * CONFIG.pitchSpeed * dt;
-        v.pitch = Math.max(-CONFIG.maxPitchRad, Math.min(CONFIG.maxPitchRad, v.pitch));
+      const tierDir = v.tierIndex % 2 === 0 ? 1 : -1;
 
+      if (state.mode === "running") {
+        // Ballast trim control shifts fluid between fore and aft chambers
+        const trimInput = (input.pitchDown ? 1 : 0) - (input.pitchUp ? 1 : 0);
+        v.ballastTrim += (trimInput - v.ballastTrim) * Math.min(1, dt * 6);
+
+        // Drive speed along the switchback direction
         const targetBase = CONFIG.baseCruiseSpeed + (input.boost ? CONFIG.boostSpeedBonus : 0);
         const accel = input.thrust ? CONFIG.thrustAccel : 0;
-        v.speed += (targetBase - v.speed) * CONFIG.waterDrag * dt + accel * dt;
-        v.speed = Math.max(0, Math.min(CONFIG.maxSpeed + CONFIG.boostSpeedBonus, v.speed));
+        const slopeAssist = Math.sin(v.pitch) * tierDir * 120;
+        v.speed += (targetBase - v.speed) * CONFIG.waterDrag * dt + (accel + slopeAssist) * dt;
+        v.speed = Math.max(20, Math.min(CONFIG.maxSpeed + CONFIG.boostSpeedBonus, v.speed));
 
-        v.x += Math.cos(v.pitch) * v.speed * dt * 0.6;
-        v.y += Math.sin(v.pitch) * v.speed * dt * 0.6;
+        v.vx = tierDir * v.speed;
+        v.x += v.vx * dt * 0.65;
 
-        const minX = state.px(0.11);
-        const maxX = state.px(0.89);
-        const minY = state.py(0.10);
-        const maxY = state.py(0.82);
+        const surface = this.sampleTierSurface(state, v.tierIndex, v.x);
+        if (surface) {
+          const targetY = surface.y - 16;
+          if (!v.airborne) {
+            v.y = targetY;
+            const targetPitch = surface.slope + v.ballastTrim * 0.14;
+            v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 10);
+          } else {
+            v.vy += 420 * dt;
+            v.y += v.vy * dt;
+            if (v.y >= targetY) {
+              v.y = targetY;
+              v.vy = 0;
+              v.airborne = false;
+            }
+          }
+        } else {
+          // Transition to the next switchback tier below (or loop to top)
+          v.airborne = true;
+          v.vy += 420 * dt;
+          v.y += v.vy * dt;
 
-        if (v.x < minX) v.x = maxX;
-        if (v.x > maxX) v.x = minX;
-        v.y = Math.max(minY, Math.min(maxY, v.y));
+          const nextTier = (v.tierIndex + 1) % SWITCHBACK_TIERS.length;
+          if (v.tierIndex === SWITCHBACK_TIERS.length - 1) {
+            // Reached the basin edge — loop cleanly back to the top switchback
+            v.tierIndex = 0;
+            v.x = state.px(0.12);
+            const top = this.sampleTierSurface(state, 0, v.x);
+            v.y = top ? top.y - 16 : state.py(0.22);
+            v.vy = 0;
+            v.airborne = false;
+          } else {
+            const nextSurf = this.sampleTierSurface(state, nextTier, v.x);
+            if (nextSurf && v.y >= nextSurf.y - 16) {
+              v.tierIndex = nextTier;
+              v.y = nextSurf.y - 16;
+              v.vy = 0;
+              v.airborne = false;
+            }
+          }
+        }
+
+        // Clamp within framing trench walls
+        const minX = state.px(0.09);
+        const maxX = state.px(0.91);
+        v.x = Math.max(minX, Math.min(maxX, v.x));
 
         state.depth = 3700 + (v.y / state.viewport.height) * 420;
       } else {
-        v.x = state.px(0.18);
-        v.y = state.py(0.18) + Math.sin(state.elapsed * 1.5) * 6;
-        v.pitch = 0.08 + Math.sin(state.elapsed * 1.1) * 0.04;
+        // Idle parked on the upper switchback ledge
+        v.tierIndex = 0;
+        v.x = state.px(0.14);
+        const surf = this.sampleTierSurface(state, 0, v.x);
+        v.y = (surf ? surf.y : state.py(0.24)) - 16 + Math.sin(state.elapsed * 2) * 1.5;
+        v.pitch = (surf ? surf.slope : 0) + Math.sin(state.elapsed * 1.2) * 0.025;
+        v.ballastTrim = Math.sin(state.elapsed * 0.9) * 0.25;
         v.speed = 0;
       }
+
+      // Damped pendulum physics for the plumb-bob inclinometer
+      const targetPlumb = -v.pitch + v.ballastTrim * 0.12;
+      const stiffness = 24;
+      const damping = 5.5;
+      const accelPlumb = (targetPlumb - v.plumbAngle) * stiffness - v.plumbVel * damping;
+      v.plumbVel += accelPlumb * dt;
+      v.plumbAngle += v.plumbVel * dt;
     }
 
     _updateParticles(state, dt) {
@@ -570,71 +663,121 @@
       ctx.restore();
     }
 
+    _drawBallastChamber(ctx, x, y, w, h, fillRatio) {
+      // Pressurized chamber glass housing
+      ctx.fillStyle = "rgba(4, 16, 26, 0.9)";
+      ctx.strokeStyle = "rgba(92, 225, 255, 0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x - w / 2, y - h / 2, w, h, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Dynamic ballast fluid level
+      const clamped = Math.max(0.15, Math.min(0.92, fillRatio));
+      const fluidH = (h - 2) * clamped;
+      const fluidY = y + h / 2 - 1 - fluidH;
+      const fluidGrad = ctx.createLinearGradient(x, fluidY, x, y + h / 2);
+      fluidGrad.addColorStop(0, "#70ecff");
+      fluidGrad.addColorStop(1, "#1a8db8");
+      ctx.fillStyle = fluidGrad;
+      ctx.fillRect(x - w / 2 + 1, fluidY, w - 2, fluidH);
+    }
+
     _drawNautilus(state, input) {
       const v = state.vessel;
       const ctx = this.ctx;
+      const facing = v.tierIndex % 2 === 0 ? 1 : -1;
 
       this._drawInclinometerArc(v.x, v.y, v.pitch);
 
       ctx.save();
       ctx.translate(v.x, v.y);
       ctx.rotate(v.pitch);
+      ctx.scale(facing, 1);
 
-      const beam = ctx.createLinearGradient(20, 0, 190, 0);
+      // Headlamp beam
+      const beam = ctx.createLinearGradient(28, -2, 185, -2);
       beam.addColorStop(0, "rgba(130, 232, 255, 0.34)");
       beam.addColorStop(1, "rgba(130, 232, 255, 0)");
       ctx.fillStyle = beam;
       ctx.beginPath();
-      ctx.moveTo(20, -4);
-      ctx.lineTo(190, -42);
-      ctx.lineTo(190, 42);
-      ctx.lineTo(20, 4);
+      ctx.moveTo(28, -5);
+      ctx.lineTo(185, -36);
+      ctx.lineTo(185, 34);
+      ctx.lineTo(28, 3);
       ctx.closePath();
       ctx.fill();
 
-      const hullGrad = ctx.createLinearGradient(0, -13, 0, 13);
-      hullGrad.addColorStop(0, "#1d5170");
-      hullGrad.addColorStop(0.5, "#0d2a3d");
+      // Dual terrain contact skids / wheels
+      ctx.fillStyle = "#0a1c29";
+      ctx.strokeStyle = "rgba(74, 214, 255, 0.45)";
+      ctx.lineWidth = 1.2;
+      for (const wx of [-17, 17]) {
+        ctx.beginPath();
+        ctx.arc(wx, 13, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Main rig chassis
+      const hullGrad = ctx.createLinearGradient(0, -14, 0, 12);
+      hullGrad.addColorStop(0, "#1f5370");
+      hullGrad.addColorStop(0.55, "#0d2a3d");
       hullGrad.addColorStop(1, "#061520");
       ctx.fillStyle = hullGrad;
       ctx.strokeStyle = "#4ad6ff";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(28, 0);
-      ctx.quadraticCurveTo(16, -13, -17, -10);
-      ctx.lineTo(-28, -5);
-      ctx.lineTo(-28, 5);
-      ctx.lineTo(-17, 10);
-      ctx.quadraticCurveTo(16, 13, 28, 0);
-      ctx.closePath();
+      ctx.roundRect(-30, -12, 60, 22, 7);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#0e3147";
+      // Aft & Fore visible ballast chambers (fluid shifts with ballastTrim)
+      const aftFill = 0.52 - v.ballastTrim * 0.35;
+      const foreFill = 0.52 + v.ballastTrim * 0.35;
+      this._drawBallastChamber(ctx, -18, -1, 13, 14, aftFill);
+      this._drawBallastChamber(ctx, 18, -1, 13, 14, foreFill);
+
+      // Central Plumb-Bob Inclinometer Housing
+      ctx.fillStyle = "#071622";
+      ctx.strokeStyle = "#ffbe4d";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(-8, -10);
-      ctx.lineTo(-3, -18);
-      ctx.lineTo(8, -18);
-      ctx.lineTo(11, -10);
-      ctx.closePath();
+      ctx.arc(0, -2, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
+      // Swinging plumb-bob pendulum inside central gauge
+      ctx.save();
+      ctx.translate(0, -9);
+      ctx.rotate(v.plumbAngle * facing);
+      ctx.strokeStyle = "rgba(255, 214, 130, 0.85)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 10);
+      ctx.stroke();
       ctx.fillStyle = "#ffbe4d";
       ctx.beginPath();
-      ctx.arc(15, -2, 3.8, 0, Math.PI * 2);
+      ctx.moveTo(-2.5, 9);
+      ctx.lineTo(2.5, 9);
+      ctx.lineTo(0, 13.5);
+      ctx.closePath();
       ctx.fill();
+      ctx.restore();
 
+      // Rear thruster flare
       if (state.mode === "running" && (input.thrust || input.boost)) {
-        const flareLen = input.boost ? 26 : 15;
-        const flareGrad = ctx.createLinearGradient(-28, 0, -28 - flareLen, 0);
+        const flareLen = input.boost ? 28 : 16;
+        const flareGrad = ctx.createLinearGradient(-30, -1, -30 - flareLen, -1);
         flareGrad.addColorStop(0, "#4ad6ff");
         flareGrad.addColorStop(1, "rgba(74, 214, 255, 0)");
         ctx.fillStyle = flareGrad;
         ctx.beginPath();
-        ctx.moveTo(-28, -4);
-        ctx.lineTo(-28 - flareLen, 0);
-        ctx.lineTo(-28, 4);
+        ctx.moveTo(-30, -5);
+        ctx.lineTo(-30 - flareLen, -1);
+        ctx.lineTo(-30, 3);
         ctx.closePath();
         ctx.fill();
       }
