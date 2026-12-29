@@ -70,30 +70,52 @@
   ];
 
   // =========================================================================
-  // 2. INPUT HANDLER
+  // 2. INPUT HANDLER (Keyboard + Mouse)
   // =========================================================================
   class InputController {
-    constructor(onStart, onReset) {
+    constructor(canvas, onStart, onReset) {
+      this.canvas = canvas;
       this.keys = {
         thrust: false,
+        brake: false,
         pitchUp: false,
         pitchDown: false,
         boost: false,
+        mouseTrim: null, // -1..1 when actively dragging mouse
+        mouseTrimHold: 0,
       };
+      this._dragging = false;
+      this._dragStartX = 0;
       this._onStart = onStart;
       this._onReset = onReset;
+
       this._handleKeyDown = this._handleKeyDown.bind(this);
       this._handleKeyUp = this._handleKeyUp.bind(this);
+      this._handleMouseDown = this._handleMouseDown.bind(this);
+      this._handleMouseMove = this._handleMouseMove.bind(this);
+      this._handleMouseUp = this._handleMouseUp.bind(this);
+      this._handleWheel = this._handleWheel.bind(this);
+      this._handleContextMenu = (e) => e.preventDefault();
     }
 
     attach() {
       window.addEventListener("keydown", this._handleKeyDown);
       window.addEventListener("keyup", this._handleKeyUp);
+      this.canvas.addEventListener("mousedown", this._handleMouseDown);
+      window.addEventListener("mousemove", this._handleMouseMove);
+      window.addEventListener("mouseup", this._handleMouseUp);
+      this.canvas.addEventListener("wheel", this._handleWheel, { passive: false });
+      this.canvas.addEventListener("contextmenu", this._handleContextMenu);
     }
 
     detach() {
       window.removeEventListener("keydown", this._handleKeyDown);
       window.removeEventListener("keyup", this._handleKeyUp);
+      this.canvas.removeEventListener("mousedown", this._handleMouseDown);
+      window.removeEventListener("mousemove", this._handleMouseMove);
+      window.removeEventListener("mouseup", this._handleMouseUp);
+      this.canvas.removeEventListener("wheel", this._handleWheel);
+      this.canvas.removeEventListener("contextmenu", this._handleContextMenu);
     }
 
     _setKey(code, isDown) {
@@ -101,6 +123,10 @@
         case "ArrowUp":
         case "KeyW":
           this.keys.thrust = isDown;
+          break;
+        case "ArrowDown":
+        case "KeyS":
+          this.keys.brake = isDown;
           break;
         case "ArrowLeft":
         case "KeyA":
@@ -132,6 +158,38 @@
 
     _handleKeyUp(event) {
       this._setKey(event.code, false);
+    }
+
+    _handleMouseDown(event) {
+      if (event.button === 2) {
+        this.keys.brake = true;
+      } else if (event.button === 0) {
+        this._dragging = true;
+        this._dragStartX = event.clientX;
+        this.keys.mouseTrim = 0;
+      }
+    }
+
+    _handleMouseMove(event) {
+      if (!this._dragging) return;
+      const dx = event.clientX - this._dragStartX;
+      this.keys.mouseTrim = Math.max(-1, Math.min(1, dx / 120));
+    }
+
+    _handleMouseUp(event) {
+      if (event.button === 2) {
+        this.keys.brake = false;
+      } else if (event.button === 0) {
+        this._dragging = false;
+        this.keys.mouseTrim = null;
+      }
+    }
+
+    _handleWheel(event) {
+      event.preventDefault();
+      const step = event.deltaY > 0 ? 0.14 : -0.14;
+      this.keys.mouseTrimHold = Math.max(-1, Math.min(1, this.keys.mouseTrimHold + step));
+      this.keys.mouseTrim = this.keys.mouseTrimHold;
     }
   }
 
@@ -300,16 +358,21 @@
       const tierDir = v.tierIndex % 2 === 0 ? 1 : -1;
 
       if (state.mode === "running") {
-        // Ballast trim control shifts fluid between fore and aft chambers
-        const trimInput = (input.pitchDown ? 1 : 0) - (input.pitchUp ? 1 : 0);
-        v.ballastTrim += (trimInput - v.ballastTrim) * Math.min(1, dt * 6);
+        // Ballast trim control: keyboard overrides mouse drag smoothly
+        const keyTrim = (input.pitchDown ? 1 : 0) - (input.pitchUp ? 1 : 0);
+        const targetTrim = keyTrim !== 0
+          ? keyTrim
+          : (input.mouseTrim !== null ? input.mouseTrim : 0);
+        v.ballastTrim += (targetTrim - v.ballastTrim) * Math.min(1, dt * 6);
 
-        // Drive speed along the switchback direction
+        // Drive speed along the switchback direction with accel, brake & boost
         const targetBase = CONFIG.baseCruiseSpeed + (input.boost ? CONFIG.boostSpeedBonus : 0);
         const accel = input.thrust ? CONFIG.thrustAccel : 0;
+        const brake = input.brake ? -280 : 0;
         const slopeAssist = Math.sin(v.pitch) * tierDir * 120;
-        v.speed += (targetBase - v.speed) * CONFIG.waterDrag * dt + (accel + slopeAssist) * dt;
-        v.speed = Math.max(20, Math.min(CONFIG.maxSpeed + CONFIG.boostSpeedBonus, v.speed));
+        v.speed += (targetBase - v.speed) * CONFIG.waterDrag * dt + (accel + brake + slopeAssist) * dt;
+        const minSpeed = input.brake ? 0 : 20;
+        v.speed = Math.max(minSpeed, Math.min(CONFIG.maxSpeed + CONFIG.boostSpeedBonus, v.speed));
 
         v.vx = tierDir * v.speed;
         v.x += v.vx * dt * 0.65;
@@ -1006,6 +1069,7 @@
       this.physics = new PhysicsEngine();
       this.renderer = new Renderer(this.canvas);
       this.input = new InputController(
+        this.canvas,
         () => {
           if (this.state.mode === "ready") this.start();
         },
